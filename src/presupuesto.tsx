@@ -10,6 +10,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { jsPDF } from "jspdf";
+import { leerPresupuesto } from "./lector";
 
 const LOGO_URL = "https://opijkazhbktiikdzbanb.supabase.co/storage/v1/object/public/fotos-demandas/logo-domia.png";
 const ESTADOS_PREVIOS_AL_ENVIO = ["Solicitud", "Presupuestando", "Colaborador disponible", "Visita propuesta", "Visita confirmada", "Cliente confirmó", "Presupuesto recibido"];
@@ -250,20 +251,7 @@ async function guardarCampos({ supabase, registrarHistorial, setData, t }: any, 
 }
 const conHistorial = (actual: any, txt: string, tipo = "presupuesto") => JSON.stringify([...historialDe(actual), { ts: ahora(), txt, tipo }]);
 
-// ── Lector de documentos ──────────────────────────────────────────────────────
-async function leerDocumento(supabase: any, url: string) {
-  const { data } = await supabase.auth.getSession();
-  const r = await fetch("/api/leer-presupuesto", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${data?.session?.access_token || ""}` },
-    body: JSON.stringify({ url }),
-  });
-  const json = await r.json().catch(() => null);
-  if (!r.ok || !Array.isArray(json?.lineas)) throw new Error(json?.error || "No se pudo leer el documento");
-  return json;
-}
-
-// Las fotos del móvil pesan demasiado para el lector: se reducen antes de subirlas
+// Las fotos del móvil pesan mucho: se reducen antes de guardarlas en la tarjeta
 async function reducirFoto(archivo: File): Promise<File> {
   if (!archivo.type.startsWith("image/") || archivo.size < 1.5 * 1024 * 1024) return archivo;
   try {
@@ -328,6 +316,7 @@ export function EditorPresupuesto({ t, cl, co, setData, onClose, toast, supabase
   const [lectura, setLectura] = useState<any>(null);
   const [quitarIva, setQuitarIva] = useState(false);
   const [errorLectura, setErrorLectura] = useState("");
+  const [progreso, setProgreso] = useState("");
   const foco = useRef("");
   const sucio = cambiados.length > 0;
   const d = docs.find((x) => x.key === activo) || docs[0];
@@ -372,29 +361,40 @@ export function EditorPresupuesto({ t, cl, co, setData, onClose, toast, supabase
     cambiar({ lineas: [...actuales, ...conClave(nuevas)] });
   };
 
-  const leer = async (url: string) => {
-    setOcupado("leyendo"); setErrorLectura(""); setLectura(null);
+  // La lectura se hace en el propio navegador: el documento no sale a ningún servicio
+  const interpretarArchivo = async (archivo: Blob, nombre: string) => {
+    setOcupado("leyendo"); setErrorLectura(""); setLectura(null); setProgreso("Leyendo el documento…");
     try {
-      const r = await leerDocumento(supabase, url);
-      setQuitarIva(!!r.incluye_iva);
-      setLectura(r);
-    } catch (e: any) { setErrorLectura(e.message || "No se pudo leer el documento"); }
+      const r = await leerPresupuesto(archivo, nombre, setProgreso);
+      if (r.lineas.some((l) => l.tipo === "linea")) { setQuitarIva(r.incluye_iva); setLectura(r); }
+      else if (r.texto.trim()) {
+        setPegando(r.texto);
+        setErrorLectura("No he reconocido las partidas. Te dejo el texto leído: deja una por renglón con el precio al final y pulsa «Añadir estas líneas».");
+      } else setErrorLectura("No se ha podido leer texto en el documento");
+    } catch (e: any) { console.error(e); setErrorLectura(e?.message?.startsWith("Formato") ? e.message : "No se pudo leer el documento"); }
     setOcupado("");
+  };
+  const leer = async (url: string) => {
+    setOcupado("leyendo"); setErrorLectura(""); setProgreso("Abriendo el documento…");
+    const archivo = await fetch(url).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
+    if (!archivo) { setErrorLectura("No se pudo abrir el documento adjunto"); setOcupado(""); return; }
+    await interpretarArchivo(archivo, url.split("?")[0]);
   };
   const subirYLeer = async (original: File | undefined) => {
     if (!original) return;
-    if (!/^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(original.type)) { setErrorLectura("Formato no admitido: usa PDF, JPG o PNG"); return; }
-    setOcupado("leyendo"); setErrorLectura("");
-    const archivo = await reducirFoto(original);
-    if (archivo.size > 9 * 1024 * 1024) { setErrorLectura("El archivo es demasiado grande (máximo 9 MB)"); setOcupado(""); return; }
-    const ext = archivo.type === "application/pdf" ? "pdf" : archivo.type.split("/")[1].replace("jpeg", "jpg");
-    const nombre = `presup_${t.id}_${Date.now()}.${ext}`;
-    const { data: subido } = await supabase.storage.from("fotos-demandas").upload(nombre, archivo, { contentType: archivo.type, upsert: false });
-    if (!subido) { setErrorLectura("No se pudo subir el archivo"); setOcupado(""); return; }
-    const url = supabase.storage.from("fotos-demandas").getPublicUrl(nombre).data.publicUrl;
     // Si el trabajo no tenía el presupuesto del colaborador, queda guardado en la tarjeta
-    if (!adjunto) await guardarCampos(contexto, (actual) => ({ notas: [...trozosNotas(actual.notas), `presup:${url}`].join(" | "), historial: conHistorial(actual, "Presupuesto del colaborador subido") }));
-    await leer(url);
+    if (!adjunto && /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(original.type)) {
+      setOcupado("leyendo"); setProgreso("Guardando el documento…");
+      const archivo = await reducirFoto(original);
+      const ext = archivo.type === "application/pdf" ? "pdf" : archivo.type.split("/")[1].replace("jpeg", "jpg");
+      const nombre = `presup_${t.id}_${Date.now()}.${ext}`;
+      const { data: subido } = await supabase.storage.from("fotos-demandas").upload(nombre, archivo, { contentType: archivo.type, upsert: false });
+      if (subido) {
+        const url = supabase.storage.from("fotos-demandas").getPublicUrl(nombre).data.publicUrl;
+        await guardarCampos(contexto, (actual) => ({ notas: [...trozosNotas(actual.notas), `presup:${url}`].join(" | "), historial: conHistorial(actual, "Presupuesto del colaborador subido") }));
+      } else toast("No se pudo guardar el archivo en la tarjeta");
+    }
+    await interpretarArchivo(original, original.name);
   };
 
   const factorIva = quitarIva ? 1.21 : 1;
@@ -577,7 +577,7 @@ export function EditorPresupuesto({ t, cl, co, setData, onClose, toast, supabase
             <button type="button" className={boton} onClick={() => setPegando(pegando === null ? "" : null)}>Pegar lista</button>
             {adjunto && <a href={adjunto} target="_blank" className="text-[12.5px] text-[#1E3A5F] underline sm:ml-auto">Ver adjunto{co ? ` de ${co.nombre}` : ""}</a>}
           </div>
-          {ocupado === "leyendo" && <div className="text-[12.5px] text-gray-500" role="status">Leyendo el documento… puede tardar medio minuto.</div>}
+          {ocupado === "leyendo" && <div className="text-[12.5px] text-gray-500" role="status">{progreso}</div>}
           {errorLectura && <div className="text-[12.5px] text-red-600" role="alert">{errorLectura}</div>}
           {pegando !== null && <div className="space-y-1.5">
             <Area value={pegando} onChange={(e: any) => setPegando(e.target.value)} aria-label="Lista del colaborador" placeholder={"Fontanería\nCambio de tuberías 950\n2 x Grifo monomando 85"} />
@@ -585,6 +585,7 @@ export function EditorPresupuesto({ t, cl, co, setData, onClose, toast, supabase
           </div>}
           {lectura && <div className="border border-[#1E3A5F]/30 rounded-lg p-3 space-y-2">
             <div className="text-[13px] font-medium text-gray-900">Leído del documento. Revísalo antes de añadir.</div>
+            {lectura.metodo === "ocr" && <div className="text-[12px] text-amber-700">Es una foto o un escaneo: comprueba bien los números.</div>}
             {leidas.map((l: any, i: number) => <div key={i} className={`flex gap-2 text-[12.5px] border-b border-gray-100 pb-1 ${l.tipo === "seccion" ? "text-[#1E3A5F] font-medium" : l.tipo === "nota" ? "italic text-gray-500" : "text-gray-700"}`}>
               <span className="flex-1 min-w-0 break-words">{l.tipo === "nota" ? "Nota: " : ""}{l.desc}</span>
               {esImporte(l) && <span className="whitespace-nowrap tabular-nums">{cantidadDe(l)} × {eur(l.precio)}</span>}

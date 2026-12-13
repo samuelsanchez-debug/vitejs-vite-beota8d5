@@ -10,11 +10,13 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
     "@supabase/supabase-js": "^2.39.0",
+    "@tesseract.js-data/spa": "1.0.0",
     "jspdf": "^2.5.1",
+    "pdfjs-dist": "6.3.289",
     "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "react-dom": "^19.2.7",
+    "tesseract.js": "7.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.13.2",

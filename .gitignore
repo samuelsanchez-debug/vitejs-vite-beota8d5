@@ -9,6 +9,8 @@ lerna-debug.log*
 
 node_modules
 dist
+# archivos del lector de fotos, los copia vite.config.ts
+public/ocr
 dist-ssr
 *.local
 
