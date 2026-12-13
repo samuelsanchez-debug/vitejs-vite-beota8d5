@@ -22,6 +22,7 @@ CRM interno de Domia (gestión de clientes, trabajos/demandas, colaboradores, in
 - Estilo: profesional, minimalista, tipo SaaS; pocos emojis; fuentes suaves (no demasiado negrita).
 - El panel `/admin` es privado e invisible: solo `ADMIN_EMAIL` (samuel.sanchez@olcproperties.net) lo ve; para el resto la app se comporta como si la ruta no existiera. No añadir enlaces visibles a él.
 - Dos mundos separados: el colaborador usa su portal (`/portal`) y la dirección (Samuel y Fran) usa el panel de Domia y lo ve todo. Cualquier otra cuenta no ve nada del CRM. La lista es `DIRECCION` (junto a `ADMIN_EMAIL` en `src/App.tsx`); Fran tiene dos cuentas (la de empresa y su gmail). Hoy es solo una barrera de pantalla: el acceso real a los datos lo da la tabla `staff` de Supabase, que debe tener los mismos correos.
+- Los presupuestos están en `src/presupuesto.tsx` (editor a pantalla completa, PDF y lista). Se guardan en `trabajos.partidas` (líneas del principal, fila `ajustes` y filas `parcial`), nunca en `notas`, que llegan al portal del colaborador. «Guardar» no cambia lo que ve el cliente; «Generar PDF» del principal actualiza importe, IVA, adelanto y PDF.
 - El Inicio es `src/panel-inicio.tsx` (trabajos, novedades y tareas, económico); se refresca solo cada 30 s.
 - Cada edición o borrado de un trabajo se registra en `historial_trabajos` (`registrarHistorial`, `dbSaveTrabajo`, `dbDeleteTrabajo`). Mantenerlo al tocar esos flujos.
 - Teléfonos de colaboradores: mostrar `telefono || whatsapp`; los enlaces `wa.me` se construyen quitando espacios (`replace(/\s/g,'')`).

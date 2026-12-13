@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { createClient } from '@supabase/supabase-js';
-import { jsPDF } from 'jspdf';
 import AltaColaborador from "./alta-colaborador";
 import PanelInicio from "./panel-inicio";
+import {EditorPresupuesto,ListaPresupuestos,ajustesPresupuesto} from "./presupuesto";
 import {UiStyles,PageHeader,Boton,Tabs,KpiRow,Tarjeta,Controles,SeccionEtiqueta,Buscador,Selector,Segmentado,Avatar,EstadoActivo,UiIcon,useEstrecho} from "./ui";
 const supabase = createClient('https://opijkazhbktiikdzbanb.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9waWprYXpoYmt0aWlrZHpiYW5iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxNDcyNjIsImV4cCI6MjA5NzcyMzI2Mn0.HmTXEO848sPMhi2NxNxvshLxntk1EDI6D4NCMAdUINI');
 
@@ -153,7 +153,7 @@ const buildWAVerificarTrabajo=(cliente,trabajo)=>{
 const buildWACobroFinal=(cliente,trabajo)=>{
   const nombre=cliente.nombre.split(" ")[0];
   const total=trabajo.precio_cliente||trabajo.precioCliente||0;
-  const iva=trabajo.iva||21;
+  const iva=trabajo.iva??21;
   const totalConIva=Math.round(total*(1+iva/100));
   const adelanto=trabajo.adelanto_tipo==='fijo'?trabajo.adelanto_valor:Math.round(totalConIva*(trabajo.adelanto_valor||30)/100);
   const resto=totalConIva-adelanto;
@@ -1037,407 +1037,6 @@ const existe=data.colaboradores.find(c=>c.email&&s.email&&c.email.toLowerCase().
     <div className="space-y-2">{ts.map(t=>{const cl=data.clientes.find(c=>c.id===getClienteId(t));return<div key={t.id} className="bg-white border border-gray-100 rounded-xl p-3 shadow-sm flex items-center gap-2"><div className="flex-1 min-w-0"><div className="font-semibold text-sm text-gray-800">{t.tipo}</div><div className="text-xs text-gray-500 truncate">{cl?.nombre} · {fmt(t.fecha)}</div></div><div className="flex items-center gap-2">{getPresupColab(t)&&<span className="text-xs font-bold text-red-500">{getPresupColab(t)}€</span>}<Badge text={t.estado}/></div></div>;})}</div>
   </div>;
 }
-// Las partidas guardan las líneas del presupuesto principal y, aparte, los presupuestos parciales (tipo "parcial").
-// Van en este campo y no en las notas porque las notas llegan al portal del colaborador.
-const lineasPresupuesto=(partidas:any):any[]=>(Array.isArray(partidas)?partidas:[]).filter((p:any)=>p.tipo!=="parcial");
-const presupuestosParciales=(partidas:any):any[]=>(Array.isArray(partidas)?partidas:[]).filter((p:any)=>p.tipo==="parcial");
-const margenPorTramo=(totalColab:number)=>totalColab>=15000?20:totalColab>=5000?25:30;
-const margenDeLinea=(p:any,margen:number)=>p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;
-
-async function crearPDFDomia({partidas,margen,iva,clienteNombre,titulo=""}:{partidas:any[],margen:number,iva:number,clienteNombre:string,titulo?:string}){
-    const fecha=new Date().toLocaleDateString("es-ES",{day:"numeric",month:"long",year:"numeric"});
-    const doc=new jsPDF();
-    const azul="#1E3A5F";
-
-    try{
-      const logoResp=await fetch('https://opijkazhbktiikdzbanb.supabase.co/storage/v1/object/public/fotos-demandas/logo-domia.png');
-      const logoBlob=await logoResp.blob();
-      const logoBase64=await new Promise<string>((res)=>{const r=new FileReader();r.onload=()=>res(r.result as string);r.readAsDataURL(logoBlob);});
-      doc.addImage(logoBase64,'PNG',75,10,60,45);
-    }catch(e){
-      doc.setFontSize(24);
-      doc.setTextColor(30,58,95);
-      doc.text("DOMIA SERVICES",105,25,{align:"center"});
-    }
-    doc.setFontSize(9);
-    doc.setTextColor(150,150,150);
-    doc.text("685 917 059 · Elche, Alicante",105,60,{align:"center"});
-
-   doc.setFontSize(20);
-    doc.setTextColor(30,58,95);
-    doc.text("PRESUPUESTO",105,75,{align:"center"});
-    if(titulo){doc.setFontSize(11);doc.setTextColor(90,90,90);doc.text(titulo,105,81,{align:"center"});}
-
-    doc.setFontSize(10);
-    doc.setTextColor(80,80,80);
-    doc.text(`Cliente: ${clienteNombre}`,195,87,{align:"right"});
-    doc.text(fecha,195,93,{align:"right"});
-
-    doc.setFillColor(30,58,95);
-    doc.rect(15,102,180,8,"F");
-    doc.setTextColor(255,255,255);
-    doc.setFontSize(10);
-    doc.text("Descripción",18,107.5);
-  doc.text("Cant.",156,107.5,{align:"right"});
-    doc.text("P. Unit.",174,107.5,{align:"right"});
-    doc.text("Importe",192,107.5,{align:"right"});
-   let y=118;
-    doc.setTextColor(60,60,60);
-    doc.setFontSize(10);
-    const notas_pdf:any[]=[];
-    partidas.filter(p=>p.desc).forEach(p=>{
-const lineas=doc.splitTextToSize(p.desc,p.tipo==="normal"||!p.tipo?118:175);
-      const alturaNecesaria=lineas.length*5+4;
-      if(y+alturaNecesaria>260){doc.addPage();y=25;doc.setFontSize(10);}
-      if(p.tipo==="seccion"){
-        
-       doc.setFontSize(10);
-        doc.setFont(undefined,"bold");
-        doc.setTextColor(30,58,95);
-        doc.text(lineas,18,y);
-        doc.setDrawColor(30,58,95);
-        doc.setLineWidth(0.5);
-        doc.line(15,y+2,195,y+2);
-        doc.setLineWidth(0.2);
-        doc.setFont(undefined,"normal");
-        y+=alturaNecesaria;
-      } else if(p.tipo==="nota"){
-        notas_pdf.push(lineas);
-      } else {
-        const ml=p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;
-        doc.setTextColor(60,60,60);
-        doc.text(lineas,18,y);
-        const cant=+p.cantidad||1;
-        const prec=+p.precio||0;
-const importeLinea=Math.round(prec*(1+ml/100)*100)/100*cant;
-        const precioUnitCliente=Math.round(prec*(1+ml/100)*100)/100;
-        doc.text(`${cant}`,156,y,{align:"right"});
-        doc.text(eur(precioUnitCliente),174,y,{align:"right"});
-        doc.text(eur(importeLinea),192,y,{align:"right"});
-        y+=alturaNecesaria;
-        
-      }
-    });
-    if(y>235){doc.addPage();y=25;}
-
-   const base=partidas.reduce((s,p)=>{if(p.tipo==="seccion"||p.tipo==="nota")return s;const ml=p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;const cant=+p.cantidad||1;const prec=+p.precio||0;return s+Math.round(prec*(1+ml/100)*100)/100*cant;},0);
-    const importeIva=Math.round(base*iva/100*100)/100;
-    const totalConIva=Math.round((base+importeIva)*100)/100;
-    y+=6;
-    doc.setFontSize(10);
-    doc.setTextColor(90,90,90);
-   doc.text("Base imponible",150,y,{align:"right"});
-    doc.text(eur(base),192,y,{align:"right"});
-    y+=7;
-    doc.text(`IVA (${iva}%)`,150,y,{align:"right"});
-    doc.text(eur(importeIva),192,y,{align:"right"});
-    y+=4;
-    doc.setDrawColor(30,58,95);
-    doc.setLineWidth(0.5);
-    doc.line(120,y,192,y);
-    y+=8;
-    doc.setFontSize(14);
-    doc.setTextColor(30,58,95);
-    doc.setFont(undefined,"bold");
-    doc.text("TOTAL",150,y,{align:"right"});
-    doc.text(eur(totalConIva),192,y,{align:"right"});
-    doc.setFont(undefined,"normal");
-    y+=6;
-    const validez=new Date();validez.setDate(validez.getDate()+30);
-    doc.setFontSize(8);
-    doc.setTextColor(150,150,150);
-    doc.text(`Válido hasta el ${validez.toLocaleDateString("es-ES",{day:"numeric",month:"long",year:"numeric"})}`,192,y,{align:"right"});
-    y+=6;
-   if(notas_pdf.length>0){
-      y+=10;
-      doc.setFontSize(10);
-      doc.setFont(undefined,"bold");
-      doc.setTextColor(30,58,95);
-      doc.text("Observaciones",18,y);
-      doc.setDrawColor(30,58,95);
-      doc.setLineWidth(0.5);
-      doc.line(15,y+2,195,y+2);
-      doc.setLineWidth(0.2);
-      doc.setFont(undefined,"normal");
-      y+=8;
-      doc.setFontSize(9);
-      doc.setTextColor(80,80,80);
-      notas_pdf.forEach(n=>{
-        if(y>270){doc.addPage();y=25;}
-        doc.text(n,18,y);
-        y+=n.length*5+2;
-      });
-    }
-    y+=34;
-    doc.setFontSize(10);
-    doc.setTextColor(60,60,60);
-   doc.text("Forma de pago:",15,y);
-    doc.setFontSize(9);
-    doc.setTextColor(100,100,100);
-    if(base<=5000){
-      doc.text(`• Entrega inicial del 50% (${eur(Math.round(totalConIva*0.5*100)/100)}) antes de empezar el trabajo.`,18,y+7);
-      doc.text(`• Entrega final del 50% (${eur(Math.round(totalConIva*0.5*100)/100)}) al finalizar.`,18,y+13);
-    }else{
-      doc.text(`• Entrega inicial del 40% (${eur(Math.round(totalConIva*0.4*100)/100)}) antes de empezar el trabajo.`,18,y+7);
-      doc.text(`• Entrega del 40% (${eur(Math.round(totalConIva*0.4*100)/100)}) a mitad del trabajo.`,18,y+13);
-      doc.text(`• Entrega final del 20% (${eur(Math.round(totalConIva*0.2*100)/100)}) al finalizar.`,18,y+19);
-    }
-
-    y+=30;
-    doc.setFontSize(8);
-    doc.setTextColor(150,150,150);
-    const cond=doc.splitTextToSize("Este presupuesto tiene una validez de 30 días. Todo trabajo no especificado será presupuestado a parte.",175);
-    doc.text(cond,15,y);
-
-    doc.setFontSize(8);
-    doc.setTextColor(150,150,150);
-    doc.text("DOMIA SERVICES · 685 917 059 · Elche, Alicante",105,285,{align:"center"});
-
-    const totalPaginas=doc.internal.getNumberOfPages();
-    for(let p=1;p<=totalPaginas;p++){
-      doc.setPage(p);
-      doc.setFontSize(8);
-      doc.setTextColor(150,150,150);
-      doc.text(`Página ${p} de ${totalPaginas}`,105,292,{align:"center"});
-    }
-    return{doc,base,totalConIva};
-}
-
-// Presupuesto de solo algunas partidas. No cambia el presupuesto principal, ni el precio, el estado o el plan de cobro.
-function PresupuestoParcial({t,cl,setData,toast}:any){
-  const lineas=lineasPresupuesto(t.partidas);
-  const parciales=presupuestosParciales(t.partidas);
-  const[abierto,setAbierto]=useState(false);
-  const[nombre,setNombre]=useState("");
-  const[marcadas,setMarcadas]=useState<number[]>([]);
-  const[margenEscrito,setMargenEscrito]=useState<string|null>(null);
-  const[ocupado,setOcupado]=useState(false);
-  const esLinea=(p:any)=>p.tipo!=="seccion"&&p.tipo!=="nota"&&!!p.desc;
-  if(!parciales.length&&!lineas.some((p:any)=>esLinea(p)&&+p.precio>0))return null;
-
-  // Margen del principal: se deduce de su precio, porque el margen general escrito a mano no se guarda aparte
-  const coste=(p:any)=>(+p.cantidad||1)*(+p.precio||0);
-  const tramo=margenPorTramo(lineas.reduce((s:number,p:any)=>s+Math.round(coste(p)),0));
-  const propio=(p:any)=>p.margenLinea!==null&&p.margenLinea!==undefined;
-  const conMargen=lineas.filter(propio).reduce((s:number,p:any)=>s+coste(p)*(1+margenDeLinea(p,0)/100),0);
-  const sinMargen=lineas.filter((p:any)=>!propio(p)).reduce((s:number,p:any)=>s+coste(p),0);
-  const deducido=sinMargen>0&&+getPrecioCliente(t)>0?((+getPrecioCliente(t)-conMargen)/sinMargen-1)*100:-1;
-  const margenPrincipal=deducido>=0&&deducido<=200?(Math.abs(deducido-Math.round(deducido))<0.2?Math.round(deducido):Math.round(deducido*10)/10):tramo;
-  const margen=margenEscrito!==null&&margenEscrito!==""?+margenEscrito:margenPrincipal;
-  const iva=t.iva??21;
-  const importe=(p:any)=>Math.round((+p.precio||0)*(1+margenDeLinea(p,margen)/100)*100)/100*(+p.cantidad||1);
-  const base=marcadas.reduce((s,i)=>s+(lineas[i]&&esLinea(lineas[i])?importe(lineas[i]):0),0);
-  const total=Math.round((base+Math.round(base*iva/100*100)/100)*100)/100;
-
-  // Líneas de una sección: las que van detrás de ella hasta la siguiente
-  const deSeccion=(i:number)=>{const r:number[]=[];for(let k=i+1;k<lineas.length&&lineas[k].tipo!=="seccion";k++)if(esLinea(lineas[k])&&lineas[k].tipo!=="nota")r.push(k);return r;};
-  const marcar=(ids:number[],si:boolean)=>setMarcadas(m=>si?[...m.filter(x=>!ids.includes(x)),...ids]:m.filter(x=>!ids.includes(x)));
-  const hayLineas=marcadas.some(i=>lineas[i]&&esLinea(lineas[i]));
-
-  // Solo se tocan partidas e historial, leyendo antes lo último guardado
-  const guardar=async(cambiar:(partidas:any[])=>any[],texto:string)=>{
-    const{data:actual,error:errLee}=await supabase.from('trabajos').select('partidas,historial').eq('id',t.id).single();
-    if(errLee||!actual){toast("No se pudo guardar");return false;}
-    const partidas=cambiar(Array.isArray(actual.partidas)?actual.partidas:[]);
-    const historial=JSON.stringify([...getHistorial(actual),{ts:now(),txt:texto,tipo:"presupuesto"}]);
-    const{data:filas,error}=await supabase.from('trabajos').update({partidas,historial}).eq('id',t.id).select();
-    if(error||!filas?.[0]){toast("No se pudo guardar");return false;}
-    await registrarHistorial([{trabajo_id:t.id,accion:'editado',campo:'partidas',valor_anterior:valorParaHistorial(actual.partidas),valor_nuevo:valorParaHistorial(partidas),resumen:`${t.tipo||''} · #${t.id}`}]);
-    setData((d:any)=>({...d,trabajos:d.trabajos.map((x:any)=>x.id===t.id?{...x,partidas:filas[0].partidas,historial:filas[0].historial}:x)}));
-    return true;
-  };
-
-  const generar=async()=>{
-    if(!hayLineas){toast("Marca al menos una partida");return;}
-    setOcupado(true);
-    try{
-      const titulo=nombre.trim()||"Parcial";
-      // Las secciones entran solas si llevan alguna línea marcada
-      const elegidas=lineas.filter((p:any,i:number)=>p.tipo==="seccion"?deSeccion(i).some(k=>marcadas.includes(k)):marcadas.includes(i));
-      const{doc,base,totalConIva}=await crearPDFDomia({partidas:elegidas,margen,iva,clienteNombre:cl?.nombre||"",titulo});
-      const blob=doc.output("blob");
-      window.open(URL.createObjectURL(blob),"_blank");
-      const archivo=`domia_presupuesto_parcial_${t.id}_${Date.now()}.pdf`;
-      const{data:up}=await supabase.storage.from('fotos-demandas').upload(archivo,blob,{contentType:'application/pdf',upsert:false});
-      if(!up){toast("No se pudo guardar el PDF");return;}
-      const{data:pub}=supabase.storage.from('fotos-demandas').getPublicUrl(archivo);
-      const nuevo={tipo:"parcial",nombre:titulo,url:pub.publicUrl,base,total:totalConIva,fecha:hoy()};
-      if(await guardar(ps=>[...ps,nuevo],`Presupuesto parcial generado: ${titulo} (${eur(totalConIva)} con IVA)`)){
-        setAbierto(false);setNombre("");setMarcadas([]);setMargenEscrito(null);toast("✅ Presupuesto parcial guardado");
-      }
-    }finally{setOcupado(false);}
-  };
-
-  const quitar=async(x:any)=>{
-    if(!window.confirm(`¿Quitar el presupuesto parcial "${x.nombre}"?`))return;
-    if(await guardar(ps=>ps.filter((p:any)=>!(p.tipo==="parcial"&&p.url===x.url)),`Presupuesto parcial quitado: ${x.nombre}`))toast("Parcial quitado");
-  };
-
-  const tel=(cl?.telefono||"").replace(/\s/g,'');
-  const enviar=(x:any)=>window.open(`https://wa.me/${tel.replace('+','')}?text=${encodeURIComponent(`Hola ${cl?.nombre?.split(" ")[0]||""} 😊\n\nTe paso el presupuesto de *${x.nombre}* de *Domia Services*:\n\n📄 ${x.url}\n\nCualquier duda me dices. ¡Gracias!\n\n— Samuel · Domia Services · 685 917 059`)}`,"_blank");
-  const fila:any={display:"flex",alignItems:"flex-start",gap:8,fontSize:13,color:"#374151",cursor:"pointer"};
-
-  return<section className="ui-card ui-pp-sec" aria-label="Presupuesto parcial">
-    <div className="ui-pp-sh">
-      <div className="t"><b>Presupuesto parcial</b><small>Solo algunas partidas. El presupuesto principal no cambia.</small></div>
-      <button type="button" className="ui-sbtn" onClick={()=>setAbierto(!abierto)}>{abierto?"Cerrar":"Nuevo parcial"}</button>
-    </div>
-    {abierto&&<>
-      <input className={S} value={nombre} onChange={e=>setNombre(e.target.value)} placeholder="Nombre, por ejemplo: Ventanas" aria-label="Nombre del presupuesto parcial"/>
-      <div style={{display:"flex",flexDirection:"column",gap:8}}>
-        {lineas.map((p:any,i:number)=>{
-          if(!p.desc)return null;
-          if(p.tipo==="seccion"){const ids=deSeccion(i);return<label key={i} style={{...fila,fontWeight:500,color:"#1E3A5F",borderBottom:"1px solid #EEF0F3",paddingBottom:4}}><input type="checkbox" checked={ids.length>0&&ids.every(k=>marcadas.includes(k))} disabled={!ids.length} onChange={e=>marcar(ids,e.target.checked)}/>{p.desc}</label>;}
-          return<label key={i} style={fila}>
-            <input type="checkbox" checked={marcadas.includes(i)} onChange={e=>marcar([i],e.target.checked)} style={{marginTop:3}}/>
-            <span style={{flex:1,minWidth:0,overflowWrap:"anywhere",...(p.tipo==="nota"?{fontStyle:"italic",color:"#6B7280"}:{})}}>{p.tipo==="nota"?"Nota: ":""}{p.desc}</span>
-            {p.tipo!=="nota"&&<span style={{whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{fmEur(importe(p))}</span>}
-          </label>;
-        })}
-      </div>
-      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",borderTop:"1px solid #EEF0F3",paddingTop:10}}>
-        <div style={{flex:1,minWidth:140}}>
-          <div style={{fontSize:18,fontWeight:500,color:"#1E3A5F"}}>{fmEur(total)}</div>
-          <div className="ui-pp-hint">Base {fmEur(base)} · IVA {iva} %</div>
-        </div>
-        <label className="ui-pp-hint" style={{display:"flex",alignItems:"center",gap:4}}>Margen <input type="number" min={0} value={margenEscrito??margenPrincipal} onChange={e=>setMargenEscrito(e.target.value)} style={{width:60,border:"1px solid #E5E7EB",borderRadius:8,padding:"3px 6px",textAlign:"right"}}/> %</label>
-        <button type="button" className="ui-sbtn pri" disabled={ocupado||!hayLineas} style={ocupado||!hayLineas?{opacity:.5}:undefined} onClick={generar}>{ocupado?"Generando…":"Generar PDF parcial"}</button>
-      </div>
-    </>}
-    {parciales.slice().reverse().map((x:any)=><div key={x.url} className="ui-pp-row">
-      <a href={x.url} target="_blank" title="Abrir el PDF" style={{display:"flex",alignItems:"center",gap:10,flex:1,minWidth:150,textDecoration:"none",color:"inherit"}}>
-        <span className="ui-pp-fico">PDF</span>
-        <span className="x"><b>{x.nombre}</b><small>{fmEur(+x.total||0)} con IVA · {String(x.fecha||"").split("-").reverse().join("/")}</small></span>
-      </a>
-      {tel&&<button type="button" className="ui-sbtn wa" onClick={()=>enviar(x)}>WhatsApp</button>}
-      <button type="button" className="ui-sbtn" onClick={()=>quitar(x)}>Quitar</button>
-    </div>)}
-  </section>;
-}
-
-function EditorPresupuesto({t,cl,co,data,setData,onClose,toast}){
-const[partidas,setPartidas]=useState(()=>{const l=lineasPresupuesto(t.partidas);return l.length?l:[{desc:t.descripcion||"",cantidad:1,precio:0,margenLinea:null}];});
-  const[margenManual,setMargenManual]=useState(null);
-  const[iva,setIva]=useState(t.iva||21);
-  const[adelantoTipo,setAdelantoTipo]=useState(t.adelanto_tipo||"porcentaje");
-const[adelantoManual,setAdelantoManual]=useState(null);
-  const adelantoValor=adelantoManual;
-  const totalColab=partidas.reduce((s,p)=>s+Math.round((+p.cantidad||1)*(+p.precio||0)),0);
-  const margenTramo=totalColab>=15000?20:totalColab>=5000?25:30;
-  const margen=margenManual!==null?margenManual:margenTramo;
-  const setMargen=(v)=>setMargenManual(v);
-const totalCliente=Math.round(partidas.reduce((s,p)=>{const ml=p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;return s+Math.round((+p.cantidad||1)*(+p.precio||0)*(1+ml/100)*100)/100;},0)*100)/100;
-const adelantoEfectivo=adelantoManual!==null?adelantoManual:(totalCliente>5000?40:50);
-  const addPartida=(tipo="normal")=>setPartidas(p=>[...p,{desc:"",cantidad:1,precio:0,margenLinea:null,tipo}]);
-  const updPartida=(i,k,v)=>setPartidas(p=>p.map((x,idx)=>idx===i?{...x,[k]:v}:x));
-  const delPartida=(i)=>setPartidas(p=>p.filter((_,idx)=>idx!==i));
-const[menuAbierto,setMenuAbierto]=useState<number|null>(null);
-  const[generando,setGenerando]=useState(false);
-  const[pdfUrl,setPdfUrl]=useState<string|null>(null);
-  const generarPDF=async()=>{
-    setGenerando(true);
-    const{doc}=await crearPDFDomia({partidas,margen,iva,clienteNombre:cl?.nombre||""});
-    const blob=doc.output("blob");
-    const nombre=`domia_presupuesto_${t.id}_${Date.now()}.pdf`;
-    window.open(URL.createObjectURL(blob),"_blank");
-    const{data:up}=await supabase.storage.from('fotos-demandas').upload(nombre,blob,{contentType:'application/pdf',upsert:true});
-    if(up){
-      const{data:pub}=supabase.storage.from('fotos-demandas').getPublicUrl(nombre);
-      setPdfUrl(pub.publicUrl);
-const pdfViejo=getNotas(t).split('|').map(n=>n.trim()).find(n=>n.startsWith('pdfdomia:'))?.replace('pdfdomia:','');
-      const notasActuales=getNotas(t).split('|').filter(n=>!n.trim().startsWith('pdfdomia:')).map(n=>n.trim()).join(' | ')+(pdfViejo?` | pdfhist:${pdfViejo}`:'');
-      const hist=[...getHistorial(t),{ts:now(),txt:`PDF Domia generado: ${totalCliente}€`,tipo:"presupuesto"}];
-const saved=await dbSaveTrabajo({...t,precioCliente:totalCliente,historial:hist,partidas:[...partidas,...presupuestosParciales(t.partidas)],iva,adelanto_tipo:adelantoTipo,adelanto_valor:adelantoValor,notas:(notasActuales?notasActuales+' | ':'')+`pdfdomia:${pub.publicUrl}`});      if(saved)setData(d=>({...d,trabajos:d.trabajos.map(x=>x.id===t.id?{...saved,clienteId:saved.cliente_id,colaboradorId:saved.colaborador_id}:x)}));
-      toast("✅ PDF generado y guardado en la tarjeta");
-    }
-    setGenerando(false);
-  };
-  const notas=getNotas(t);
-  const fotoUrl=notas.startsWith('presup:')?notas.replace('presup:',''):null;
-  return<div className="space-y-4">
-    {fotoUrl&&<div className="bg-purple-50 border border-purple-200 rounded-xl p-3">
-      <div className="text-xs font-bold text-purple-700 mb-2">📄 Presupuesto del colaborador</div>
-      <a href={fotoUrl} target="_blank" className="text-purple-600 text-sm font-semibold hover:underline">Ver PDF del colaborador →</a>
-    </div>}
-    <div className="bg-gray-900 rounded-xl p-3 text-white">
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-[10px] font-bold text-gray-400 uppercase">Tu margen %</div>
-        <input type="number" value={margen} onChange={e=>setMargen(+e.target.value||30)} className="w-20 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1 text-sm text-white text-right focus:outline-none"/>
-      </div>
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-[10px] font-bold text-gray-400 uppercase">IVA aplicado</div>
-        <div className="flex gap-1">
-          {[21,10,0].map(v=><button key={v} onClick={()=>setIva(v)} className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${iva===v?"bg-emerald-500 text-white":"bg-gray-800 text-gray-400"}`}>{v}%</button>)}
-        </div>
-      </div>
-     <div className="grid grid-cols-3 gap-2 text-center mt-2">
-        <div><div className="text-lg font-black text-red-400">{totalColab}€</div><div className="text-[10px] text-gray-400">Colab.</div></div>
-        <div><div className="text-lg font-black text-blue-400">{margen}%</div><div className="text-[10px] text-gray-400">Margen</div></div>
-        <div><div className="text-lg font-black text-emerald-400">{totalCliente}€</div><div className="text-[10px] text-gray-400">Base</div></div>
-      </div>
-      <div className="border-t border-gray-700 mt-3 pt-3">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[10px] font-bold text-gray-400 uppercase">Adelanto cliente</div>
-          <div className="flex gap-1">
-            <button onClick={()=>setAdelantoTipo("porcentaje")} className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${adelantoTipo==="porcentaje"?"bg-amber-500 text-white":"bg-gray-800 text-gray-400"}`}>%</button>
-            <button onClick={()=>setAdelantoTipo("fijo")} className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${adelantoTipo==="fijo"?"bg-amber-500 text-white":"bg-gray-800 text-gray-400"}`}>€ fijo</button>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-<input type="number" value={adelantoEfectivo} onChange={e=>setAdelantoManual(+e.target.value||0)} className="w-24 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1 text-sm text-white text-right focus:outline-none"/>
-          <span className="text-gray-400 text-sm">{adelantoTipo==="porcentaje"?"% del total":"€ fijos"}</span>
-        </div>
-      </div>
-    </div>
-    <div>
-      <div className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">Partidas del presupuesto</div>
-      <div className="space-y-2">
-<div className="grid grid-cols-[1fr_36px_52px_36px_16px] gap-1 text-[10px] text-gray-400 font-bold uppercase px-1">
-        <span>Descripción</span><span className="text-center">Cant.</span><span className="text-center">Precio</span><span className="text-center">%</span><span/>
-        </div>
-        {partidas.map((p,i)=>{
-          const ml=p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;
-          const totalLinea=Math.round((+p.cantidad||1)*(+p.precio||0)*(1+ml/100));
-          const insertar=(tipo="normal")=>{const n=[...partidas];n.splice(i+1,0,{desc:"",cantidad:1,precio:0,margenLinea:null,tipo});setPartidas(n);};
-          const btnMenu=<div className="relative"><button onClick={(e)=>{e.stopPropagation();setMenuAbierto(menuAbierto===i?null:i);}} className="text-gray-300 hover:text-[#1E3A5F] text-lg font-bold">⊕</button>{menuAbierto===i&&<div className="absolute right-0 top-7 flex flex-col bg-white border border-gray-200 rounded-xl shadow-lg z-20 text-xs overflow-hidden"><button onClick={()=>{insertar("normal");setMenuAbierto(null);}} className="px-3 py-2 hover:bg-gray-50 text-left whitespace-nowrap">+ Línea</button><button onClick={()=>{insertar("seccion");setMenuAbierto(null);}} className="px-3 py-2 hover:bg-gray-50 text-left whitespace-nowrap">📌 Sección</button><button onClick={()=>{insertar("nota");setMenuAbierto(null);}} className="px-3 py-2 hover:bg-gray-50 text-left whitespace-nowrap">💬 Nota</button></div>}</div>;
-          if(p.tipo==="seccion")return<div key={i} className="flex items-center gap-2 mt-2">
-            <input value={p.desc} onChange={e=>updPartida(i,"desc",e.target.value)} className="flex-1 border-b-2 border-[#1E3A5F] bg-transparent px-1 py-1 text-sm font-bold text-[#1E3A5F] focus:outline-none" placeholder="Título de sección..."/>
-            {btnMenu}
-            <button onClick={()=>delPartida(i)} className="text-red-400 hover:text-red-600 text-lg font-bold">×</button>
-          </div>;
-          if(p.tipo==="nota")return<div key={i} className="flex items-center gap-2">
-            <input value={p.desc} onChange={e=>updPartida(i,"desc",e.target.value)} className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-400 italic focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]" placeholder="Nota u observación..."/>
-            {btnMenu}
-            <button onClick={()=>delPartida(i)} className="text-red-400 hover:text-red-600 text-lg font-bold">×</button>
-          </div>;
-          return<div key={i} className="space-y-1">
-<div className="grid grid-cols-[1fr_36px_52px_36px_20px_16px] gap-1 items-center">
-            <input value={p.desc} onChange={e=>updPartida(i,"desc",e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]" placeholder="Descripción"/>
-              <input type="number" value={p.cantidad||""} onChange={e=>updPartida(i,"cantidad",e.target.value)} className="border border-gray-200 rounded-lg px-1 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]" placeholder="1"/>
-              <input type="number" value={p.precio||""} onChange={e=>updPartida(i,"precio",e.target.value)} className="border border-gray-200 rounded-lg px-1 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]" placeholder="€"/>
-              <input type="number" value={p.margenLinea!==null&&p.margenLinea!==undefined?p.margenLinea:""} onChange={e=>updPartida(i,"margenLinea",e.target.value===""?null:+e.target.value)} className="border border-gray-200 rounded-lg px-1 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]" placeholder={`${margen}`}/>
-              {btnMenu}
-              <button onClick={()=>delPartida(i)} className="text-red-400 hover:text-red-600 text-lg font-bold">×</button>
-            </div>
-            {(p.cantidad>1||p.precio>0)&&<div className="text-right text-xs text-gray-400 pr-6">{+p.cantidad||1} × {+p.precio||0}€ × {ml}% = <span className="font-bold text-gray-700">{totalLinea}€</span></div>}
-          </div>;
-        })}
-      </div>
-      <div className="flex gap-2 mt-2">
-        <button onClick={()=>addPartida("normal")} className="flex-1 border-2 border-dashed border-gray-200 text-gray-400 py-2 rounded-xl text-sm hover:border-[#1E3A5F] hover:text-[#1E3A5F] transition">+ Línea</button>
-        <button onClick={()=>addPartida("seccion")} className="border-2 border-dashed border-blue-200 text-blue-400 py-2 px-3 rounded-xl text-sm hover:border-[#1E3A5F] hover:text-[#1E3A5F] transition">📌 Sección</button>
-        <button onClick={()=>addPartida("nota")} className="border-2 border-dashed border-gray-200 text-gray-400 py-2 px-3 rounded-xl text-sm hover:border-[#1E3A5F] hover:text-[#1E3A5F] transition">💬 Nota</button>
-      </div>
-    </div>
-    <button onClick={generarPDF} className="w-full bg-purple-600 hover:bg-purple-700 text-white py-3 rounded-xl font-bold text-sm transition">📄 Generar PDF Domia ({totalCliente}€)</button>
-       {pdfUrl&&<button onClick={async()=>{
-      const hist=[...getHistorial(t),{ts:now(),txt:`Presupuesto Domia generado: ${totalCliente}€`,tipo:"cliente"}];
-      const saved=await dbSaveTrabajo({...t,estado:"Presupuesto enviado",precioCliente:totalCliente,adelanto_valor:adelantoEfectivo,adelanto_tipo:'porcentaje',iva:iva,historial:hist,notas:getNotas(t)+` | pdfdomia:${pdfUrl}`});
-    if(saved){setData(d=>({...d,trabajos:d.trabajos.map(x=>x.id===t.id?{...saved,clienteId:saved.cliente_id,colaboradorId:saved.colaborador_id}:x)}));toast("✅ Presupuesto guardado");onClose();}
-    }} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-xl font-bold text-sm transition">✅ Guardar presupuesto</button>}
-    <button onClick={onClose} className="w-full border border-gray-200 text-gray-500 py-2.5 rounded-xl text-sm">Cancelar</button>
-  </div>;
-}
 function SelectorColaborador({data,valorActual,onSeleccionar,onCerrar}){
   const[busca,setBusca]=useState("");
   const[fOficio,setFOficio]=useState("Todos");
@@ -1508,7 +1107,7 @@ const notaColab=partes.find(p=>p.startsWith('notacolab:'))?.replace('notacolab:'
   const precio=getPrecioCliente(t)||0;
   const colab=getPresupColab(t)||0;
   const margen=precio-colab;
-  const iva=t.iva||21;
+  const iva=t.iva??21;
   const totalIva=Math.round(precio*(1+iva/100));
   const adelanto=t.adelanto_tipo==='fijo'?(t.adelanto_valor||0):Math.round(totalIva*(t.adelanto_valor||30)/100);
   const linkAceptar=`https://domia-crm-two.vercel.app/aceptar/${refTrabajo(t,'cliente')}`;
@@ -1756,6 +1355,7 @@ const waColab=(co2&&cl)?buildWA(co2,t,cl):null;
               </a>
               <button type="button" className="ui-sbtn" onClick={()=>setModo("presupuesto")}>Editar</button>
             </div>
+            {ajustesPresupuesto(t.partidas)?.pendiente&&<div style={{fontSize:12,color:"#B45309"}}>Hay cambios guardados que todavía no están en el PDF. El cliente sigue viendo el anterior.</div>}
             {(()=>{
               const totalCobrado=cobrosTrabajo.reduce((s:number,c:any)=>s+(+c.importe||0),0);
               const pct=totalIva>0?Math.min(100,Math.round(totalCobrado/totalIva*100)):0;
@@ -1817,7 +1417,7 @@ const waColab=(co2&&cl)?buildWA(co2,t,cl):null;
             <button type="button" className="ui-sbtn pri" onClick={()=>setModo("presupuesto")}>Generar presupuesto Domia</button>
           </div>}
         </section>
-        <PresupuestoParcial key={t.id} t={t} cl={cl} setData={setData} toast={toast}/>
+        <ListaPresupuestos t={t} cl={cl} setData={setData} toast={toast} supabase={supabase} registrarHistorial={registrarHistorial} abrir={(doc:string)=>{(window as any).__docPresupuesto=doc;setModo("presupuesto");}}/>
       </div>}
 
       {tab==="archivos"&&<div className="ui-page" style={{gap:12}}><UiStyles/>
@@ -1958,7 +1558,7 @@ return<Modal title={`${t.tipo} #${t.id}`} onClose={onClose} wide={modo!=="ver"} 
       </div>
     </div>
     ):modo==="presupuesto"?(
-    <EditorPresupuesto t={t} cl={cl} co={co} data={data} setData={setData} onClose={()=>setModo("ver")} toast={toast}/>
+    <EditorPresupuesto t={t} cl={cl} co={co} setData={setData} onClose={()=>setModo("ver")} toast={toast} supabase={supabase} registrarHistorial={registrarHistorial} enlaceAceptar={`https://domia-crm-two.vercel.app/aceptar/${refTrabajo(t,'cliente')}`}/>
     ):(
     <FormTrabajo data={data} setData={setData} inicial={t} onClose={()=>{setModo("ver");onClose();}} toast={toast}/>
     )}
@@ -2272,7 +1872,7 @@ const trabajosCliente=data.trabajos.filter(t=>["Aceptado","En curso","Completado
  const totalDeuda=trabajosConColab.reduce((s,t)=>s+(getPresupColab(t)||0),0);
   const totalPagadoGlobal=pagos.reduce((s,p)=>s+(+p.importe||0),0);
   const pendienteGlobal=totalDeuda-totalPagadoGlobal;
-  const totalClienteGlobal=trabajosCliente.reduce((s,t)=>{const precio=getPrecioCliente(t)||0;const iva=t.iva||21;return s+Math.round(precio*(1+iva/100));},0);
+  const totalClienteGlobal=trabajosCliente.reduce((s,t)=>{const precio=getPrecioCliente(t)||0;const iva=t.iva??21;return s+Math.round(precio*(1+iva/100));},0);
   const totalCobradoGlobal=cobros.reduce((s,c)=>s+(+c.importe||0),0);
   const pendienteClienteGlobal=totalClienteGlobal-totalCobradoGlobal;
 
@@ -2500,7 +2100,7 @@ function AceptarPresupuesto({id:ref}:{id:string}){
   const partes=notas.split('|').map(n=>n.trim());
   const pdfUrl=partes.find(p=>p.startsWith('pdfdomia:'))?.replace('pdfdomia:','');
   const total=trabajo.precio_cliente||0;
-  const iva=trabajo.iva||21;
+  const iva=trabajo.iva??21;
   const totalConIva=Math.round(total*(1+iva/100));
   const adelanto=trabajo.adelanto_tipo==='fijo'?trabajo.adelanto_valor:Math.round(totalConIva*(trabajo.adelanto_valor||30)/100);
 
