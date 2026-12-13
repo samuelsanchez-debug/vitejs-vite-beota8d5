@@ -402,6 +402,10 @@ const COLUMNAS_MATRIZ = [
   {key:"aceptados",titulo:"Aceptados",estados:["Aceptado","En curso"],c:"#FB923C",to:"Aceptado"},
   {key:"completados",titulo:"Completados",estados:["Completado"],c:"#34D399",to:"Completado"},
 ];
+const fmEur = (n:number)=>{
+  const [e,d]=(Math.round(n*100)/100).toFixed(2).replace(/\.00$/,"").split(".");
+  return e.replace(/\B(?=(\d{3})+(?!\d))/g,".")+(d?","+d:"")+" €";
+};
 const diasDesde = f=>{
   if(!f)return"—";
   const d=Math.round((new Date(hoy()+"T00:00:00")-new Date(f+"T00:00:00"))/86400000);
@@ -1004,27 +1008,14 @@ const existe=data.colaboradores.find(c=>c.email&&s.email&&c.email.toLowerCase().
     <div className="space-y-2">{ts.map(t=>{const cl=data.clientes.find(c=>c.id===getClienteId(t));return<div key={t.id} className="bg-white border border-gray-100 rounded-xl p-3 shadow-sm flex items-center gap-2"><div className="flex-1 min-w-0"><div className="font-semibold text-sm text-gray-800">{t.tipo}</div><div className="text-xs text-gray-500 truncate">{cl?.nombre} · {fmt(t.fecha)}</div></div><div className="flex items-center gap-2">{getPresupColab(t)&&<span className="text-xs font-bold text-red-500">{getPresupColab(t)}€</span>}<Badge text={t.estado}/></div></div>;})}</div>
   </div>;
 }
-function EditorPresupuesto({t,cl,co,data,setData,onClose,toast}){
-const[partidas,setPartidas]=useState(t.partidas&&t.partidas.length?t.partidas:[{desc:t.descripcion||"",cantidad:1,precio:0,margenLinea:null}]);
-  const[margenManual,setMargenManual]=useState(null);
-  const[iva,setIva]=useState(t.iva||21);
-  const[adelantoTipo,setAdelantoTipo]=useState(t.adelanto_tipo||"porcentaje");
-const[adelantoManual,setAdelantoManual]=useState(null);
-  const adelantoValor=adelantoManual;
-  const totalColab=partidas.reduce((s,p)=>s+Math.round((+p.cantidad||1)*(+p.precio||0)),0);
-  const margenTramo=totalColab>=15000?20:totalColab>=5000?25:30;
-  const margen=margenManual!==null?margenManual:margenTramo;
-  const setMargen=(v)=>setMargenManual(v);
-const totalCliente=Math.round(partidas.reduce((s,p)=>{const ml=p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;return s+Math.round((+p.cantidad||1)*(+p.precio||0)*(1+ml/100)*100)/100;},0)*100)/100;
-const adelantoEfectivo=adelantoManual!==null?adelantoManual:(totalCliente>5000?40:50);
-  const addPartida=(tipo="normal")=>setPartidas(p=>[...p,{desc:"",cantidad:1,precio:0,margenLinea:null,tipo}]);
-  const updPartida=(i,k,v)=>setPartidas(p=>p.map((x,idx)=>idx===i?{...x,[k]:v}:x));
-  const delPartida=(i)=>setPartidas(p=>p.filter((_,idx)=>idx!==i));
-const[menuAbierto,setMenuAbierto]=useState<number|null>(null);
-  const[generando,setGenerando]=useState(false);
-  const[pdfUrl,setPdfUrl]=useState<string|null>(null);
-  const generarPDF=async()=>{
-    setGenerando(true);
+// Las partidas guardan las líneas del presupuesto principal y, aparte, los presupuestos parciales (tipo "parcial").
+// Van en este campo y no en las notas porque las notas llegan al portal del colaborador.
+const lineasPresupuesto=(partidas:any):any[]=>(Array.isArray(partidas)?partidas:[]).filter((p:any)=>p.tipo!=="parcial");
+const presupuestosParciales=(partidas:any):any[]=>(Array.isArray(partidas)?partidas:[]).filter((p:any)=>p.tipo==="parcial");
+const margenPorTramo=(totalColab:number)=>totalColab>=15000?20:totalColab>=5000?25:30;
+const margenDeLinea=(p:any,margen:number)=>p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;
+
+async function crearPDFDomia({partidas,margen,iva,clienteNombre,titulo=""}:{partidas:any[],margen:number,iva:number,clienteNombre:string,titulo?:string}){
     const fecha=new Date().toLocaleDateString("es-ES",{day:"numeric",month:"long",year:"numeric"});
     const doc=new jsPDF();
     const azul="#1E3A5F";
@@ -1046,10 +1037,11 @@ const[menuAbierto,setMenuAbierto]=useState<number|null>(null);
    doc.setFontSize(20);
     doc.setTextColor(30,58,95);
     doc.text("PRESUPUESTO",105,75,{align:"center"});
+    if(titulo){doc.setFontSize(11);doc.setTextColor(90,90,90);doc.text(titulo,105,81,{align:"center"});}
 
     doc.setFontSize(10);
     doc.setTextColor(80,80,80);
-    doc.text(`Cliente: ${cl?.nombre||""}`,195,87,{align:"right"});
+    doc.text(`Cliente: ${clienteNombre}`,195,87,{align:"right"});
     doc.text(fecha,195,93,{align:"right"});
 
     doc.setFillColor(30,58,95);
@@ -1179,6 +1171,143 @@ const importeLinea=Math.round(prec*(1+ml/100)*100)/100*cant;
       doc.setTextColor(150,150,150);
       doc.text(`Página ${p} de ${totalPaginas}`,105,292,{align:"center"});
     }
+    return{doc,base,totalConIva};
+}
+
+// Presupuesto de solo algunas partidas. No cambia el presupuesto principal, ni el precio, el estado o el plan de cobro.
+function PresupuestoParcial({t,cl,setData,toast}:any){
+  const lineas=lineasPresupuesto(t.partidas);
+  const parciales=presupuestosParciales(t.partidas);
+  const[abierto,setAbierto]=useState(false);
+  const[nombre,setNombre]=useState("");
+  const[marcadas,setMarcadas]=useState<number[]>([]);
+  const[margenEscrito,setMargenEscrito]=useState<string|null>(null);
+  const[ocupado,setOcupado]=useState(false);
+  const esLinea=(p:any)=>p.tipo!=="seccion"&&p.tipo!=="nota"&&!!p.desc;
+  if(!parciales.length&&!lineas.some((p:any)=>esLinea(p)&&+p.precio>0))return null;
+
+  // Margen del principal: se deduce de su precio, porque el margen general escrito a mano no se guarda aparte
+  const coste=(p:any)=>(+p.cantidad||1)*(+p.precio||0);
+  const tramo=margenPorTramo(lineas.reduce((s:number,p:any)=>s+Math.round(coste(p)),0));
+  const propio=(p:any)=>p.margenLinea!==null&&p.margenLinea!==undefined;
+  const conMargen=lineas.filter(propio).reduce((s:number,p:any)=>s+coste(p)*(1+margenDeLinea(p,0)/100),0);
+  const sinMargen=lineas.filter((p:any)=>!propio(p)).reduce((s:number,p:any)=>s+coste(p),0);
+  const deducido=sinMargen>0&&+getPrecioCliente(t)>0?((+getPrecioCliente(t)-conMargen)/sinMargen-1)*100:-1;
+  const margenPrincipal=deducido>=0&&deducido<=200?(Math.abs(deducido-Math.round(deducido))<0.2?Math.round(deducido):Math.round(deducido*10)/10):tramo;
+  const margen=margenEscrito!==null&&margenEscrito!==""?+margenEscrito:margenPrincipal;
+  const iva=t.iva??21;
+  const importe=(p:any)=>Math.round((+p.precio||0)*(1+margenDeLinea(p,margen)/100)*100)/100*(+p.cantidad||1);
+  const base=marcadas.reduce((s,i)=>s+(lineas[i]&&esLinea(lineas[i])?importe(lineas[i]):0),0);
+  const total=Math.round((base+Math.round(base*iva/100*100)/100)*100)/100;
+
+  // Líneas de una sección: las que van detrás de ella hasta la siguiente
+  const deSeccion=(i:number)=>{const r:number[]=[];for(let k=i+1;k<lineas.length&&lineas[k].tipo!=="seccion";k++)if(esLinea(lineas[k])&&lineas[k].tipo!=="nota")r.push(k);return r;};
+  const marcar=(ids:number[],si:boolean)=>setMarcadas(m=>si?[...m.filter(x=>!ids.includes(x)),...ids]:m.filter(x=>!ids.includes(x)));
+  const hayLineas=marcadas.some(i=>lineas[i]&&esLinea(lineas[i]));
+
+  // Solo se tocan partidas e historial, leyendo antes lo último guardado
+  const guardar=async(cambiar:(partidas:any[])=>any[],texto:string)=>{
+    const{data:actual,error:errLee}=await supabase.from('trabajos').select('partidas,historial').eq('id',t.id).single();
+    if(errLee||!actual){toast("No se pudo guardar");return false;}
+    const partidas=cambiar(Array.isArray(actual.partidas)?actual.partidas:[]);
+    const historial=JSON.stringify([...getHistorial(actual),{ts:now(),txt:texto,tipo:"presupuesto"}]);
+    const{data:filas,error}=await supabase.from('trabajos').update({partidas,historial}).eq('id',t.id).select();
+    if(error||!filas?.[0]){toast("No se pudo guardar");return false;}
+    await registrarHistorial([{trabajo_id:t.id,accion:'editado',campo:'partidas',valor_anterior:valorParaHistorial(actual.partidas),valor_nuevo:valorParaHistorial(partidas),resumen:`${t.tipo||''} · #${t.id}`}]);
+    setData((d:any)=>({...d,trabajos:d.trabajos.map((x:any)=>x.id===t.id?{...x,partidas:filas[0].partidas,historial:filas[0].historial}:x)}));
+    return true;
+  };
+
+  const generar=async()=>{
+    if(!hayLineas){toast("Marca al menos una partida");return;}
+    setOcupado(true);
+    try{
+      const titulo=nombre.trim()||"Parcial";
+      // Las secciones entran solas si llevan alguna línea marcada
+      const elegidas=lineas.filter((p:any,i:number)=>p.tipo==="seccion"?deSeccion(i).some(k=>marcadas.includes(k)):marcadas.includes(i));
+      const{doc,base,totalConIva}=await crearPDFDomia({partidas:elegidas,margen,iva,clienteNombre:cl?.nombre||"",titulo});
+      const blob=doc.output("blob");
+      window.open(URL.createObjectURL(blob),"_blank");
+      const archivo=`domia_presupuesto_parcial_${t.id}_${Date.now()}.pdf`;
+      const{data:up}=await supabase.storage.from('fotos-demandas').upload(archivo,blob,{contentType:'application/pdf',upsert:false});
+      if(!up){toast("No se pudo guardar el PDF");return;}
+      const{data:pub}=supabase.storage.from('fotos-demandas').getPublicUrl(archivo);
+      const nuevo={tipo:"parcial",nombre:titulo,url:pub.publicUrl,base,total:totalConIva,fecha:hoy()};
+      if(await guardar(ps=>[...ps,nuevo],`Presupuesto parcial generado: ${titulo} (${eur(totalConIva)} con IVA)`)){
+        setAbierto(false);setNombre("");setMarcadas([]);setMargenEscrito(null);toast("✅ Presupuesto parcial guardado");
+      }
+    }finally{setOcupado(false);}
+  };
+
+  const quitar=async(x:any)=>{
+    if(!window.confirm(`¿Quitar el presupuesto parcial "${x.nombre}"?`))return;
+    if(await guardar(ps=>ps.filter((p:any)=>!(p.tipo==="parcial"&&p.url===x.url)),`Presupuesto parcial quitado: ${x.nombre}`))toast("Parcial quitado");
+  };
+
+  const tel=(cl?.telefono||"").replace(/\s/g,'');
+  const enviar=(x:any)=>window.open(`https://wa.me/${tel.replace('+','')}?text=${encodeURIComponent(`Hola ${cl?.nombre?.split(" ")[0]||""} 😊\n\nTe paso el presupuesto de *${x.nombre}* de *Domia Services*:\n\n📄 ${x.url}\n\nCualquier duda me dices. ¡Gracias!\n\n— Samuel · Domia Services · 685 917 059`)}`,"_blank");
+  const fila:any={display:"flex",alignItems:"flex-start",gap:8,fontSize:13,color:"#374151",cursor:"pointer"};
+
+  return<section className="ui-card ui-pp-sec" aria-label="Presupuesto parcial">
+    <div className="ui-pp-sh">
+      <div className="t"><b>Presupuesto parcial</b><small>Solo algunas partidas. El presupuesto principal no cambia.</small></div>
+      <button type="button" className="ui-sbtn" onClick={()=>setAbierto(!abierto)}>{abierto?"Cerrar":"Nuevo parcial"}</button>
+    </div>
+    {abierto&&<>
+      <input className={S} value={nombre} onChange={e=>setNombre(e.target.value)} placeholder="Nombre, por ejemplo: Ventanas" aria-label="Nombre del presupuesto parcial"/>
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {lineas.map((p:any,i:number)=>{
+          if(!p.desc)return null;
+          if(p.tipo==="seccion"){const ids=deSeccion(i);return<label key={i} style={{...fila,fontWeight:500,color:"#1E3A5F",borderBottom:"1px solid #EEF0F3",paddingBottom:4}}><input type="checkbox" checked={ids.length>0&&ids.every(k=>marcadas.includes(k))} disabled={!ids.length} onChange={e=>marcar(ids,e.target.checked)}/>{p.desc}</label>;}
+          return<label key={i} style={fila}>
+            <input type="checkbox" checked={marcadas.includes(i)} onChange={e=>marcar([i],e.target.checked)} style={{marginTop:3}}/>
+            <span style={{flex:1,minWidth:0,overflowWrap:"anywhere",...(p.tipo==="nota"?{fontStyle:"italic",color:"#6B7280"}:{})}}>{p.tipo==="nota"?"Nota: ":""}{p.desc}</span>
+            {p.tipo!=="nota"&&<span style={{whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{fmEur(importe(p))}</span>}
+          </label>;
+        })}
+      </div>
+      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",borderTop:"1px solid #EEF0F3",paddingTop:10}}>
+        <div style={{flex:1,minWidth:140}}>
+          <div style={{fontSize:18,fontWeight:500,color:"#1E3A5F"}}>{fmEur(total)}</div>
+          <div className="ui-pp-hint">Base {fmEur(base)} · IVA {iva} %</div>
+        </div>
+        <label className="ui-pp-hint" style={{display:"flex",alignItems:"center",gap:4}}>Margen <input type="number" min={0} value={margenEscrito??margenPrincipal} onChange={e=>setMargenEscrito(e.target.value)} style={{width:60,border:"1px solid #E5E7EB",borderRadius:8,padding:"3px 6px",textAlign:"right"}}/> %</label>
+        <button type="button" className="ui-sbtn pri" disabled={ocupado||!hayLineas} style={ocupado||!hayLineas?{opacity:.5}:undefined} onClick={generar}>{ocupado?"Generando…":"Generar PDF parcial"}</button>
+      </div>
+    </>}
+    {parciales.slice().reverse().map((x:any)=><div key={x.url} className="ui-pp-row">
+      <a href={x.url} target="_blank" title="Abrir el PDF" style={{display:"flex",alignItems:"center",gap:10,flex:1,minWidth:150,textDecoration:"none",color:"inherit"}}>
+        <span className="ui-pp-fico">PDF</span>
+        <span className="x"><b>{x.nombre}</b><small>{fmEur(+x.total||0)} con IVA · {String(x.fecha||"").split("-").reverse().join("/")}</small></span>
+      </a>
+      {tel&&<button type="button" className="ui-sbtn wa" onClick={()=>enviar(x)}>WhatsApp</button>}
+      <button type="button" className="ui-sbtn" onClick={()=>quitar(x)}>Quitar</button>
+    </div>)}
+  </section>;
+}
+
+function EditorPresupuesto({t,cl,co,data,setData,onClose,toast}){
+const[partidas,setPartidas]=useState(()=>{const l=lineasPresupuesto(t.partidas);return l.length?l:[{desc:t.descripcion||"",cantidad:1,precio:0,margenLinea:null}];});
+  const[margenManual,setMargenManual]=useState(null);
+  const[iva,setIva]=useState(t.iva||21);
+  const[adelantoTipo,setAdelantoTipo]=useState(t.adelanto_tipo||"porcentaje");
+const[adelantoManual,setAdelantoManual]=useState(null);
+  const adelantoValor=adelantoManual;
+  const totalColab=partidas.reduce((s,p)=>s+Math.round((+p.cantidad||1)*(+p.precio||0)),0);
+  const margenTramo=totalColab>=15000?20:totalColab>=5000?25:30;
+  const margen=margenManual!==null?margenManual:margenTramo;
+  const setMargen=(v)=>setMargenManual(v);
+const totalCliente=Math.round(partidas.reduce((s,p)=>{const ml=p.margenLinea!==null&&p.margenLinea!==undefined?+p.margenLinea:margen;return s+Math.round((+p.cantidad||1)*(+p.precio||0)*(1+ml/100)*100)/100;},0)*100)/100;
+const adelantoEfectivo=adelantoManual!==null?adelantoManual:(totalCliente>5000?40:50);
+  const addPartida=(tipo="normal")=>setPartidas(p=>[...p,{desc:"",cantidad:1,precio:0,margenLinea:null,tipo}]);
+  const updPartida=(i,k,v)=>setPartidas(p=>p.map((x,idx)=>idx===i?{...x,[k]:v}:x));
+  const delPartida=(i)=>setPartidas(p=>p.filter((_,idx)=>idx!==i));
+const[menuAbierto,setMenuAbierto]=useState<number|null>(null);
+  const[generando,setGenerando]=useState(false);
+  const[pdfUrl,setPdfUrl]=useState<string|null>(null);
+  const generarPDF=async()=>{
+    setGenerando(true);
+    const{doc}=await crearPDFDomia({partidas,margen,iva,clienteNombre:cl?.nombre||""});
     const blob=doc.output("blob");
     const nombre=`domia_presupuesto_${t.id}_${Date.now()}.pdf`;
     window.open(URL.createObjectURL(blob),"_blank");
@@ -1189,7 +1318,7 @@ const importeLinea=Math.round(prec*(1+ml/100)*100)/100*cant;
 const pdfViejo=getNotas(t).split('|').map(n=>n.trim()).find(n=>n.startsWith('pdfdomia:'))?.replace('pdfdomia:','');
       const notasActuales=getNotas(t).split('|').filter(n=>!n.trim().startsWith('pdfdomia:')).map(n=>n.trim()).join(' | ')+(pdfViejo?` | pdfhist:${pdfViejo}`:'');
       const hist=[...getHistorial(t),{ts:now(),txt:`PDF Domia generado: ${totalCliente}€`,tipo:"presupuesto"}];
-const saved=await dbSaveTrabajo({...t,precioCliente:totalCliente,historial:hist,partidas,iva,adelanto_tipo:adelantoTipo,adelanto_valor:adelantoValor,notas:(notasActuales?notasActuales+' | ':'')+`pdfdomia:${pub.publicUrl}`});      if(saved)setData(d=>({...d,trabajos:d.trabajos.map(x=>x.id===t.id?{...saved,clienteId:saved.cliente_id,colaboradorId:saved.colaborador_id}:x)}));
+const saved=await dbSaveTrabajo({...t,precioCliente:totalCliente,historial:hist,partidas:[...partidas,...presupuestosParciales(t.partidas)],iva,adelanto_tipo:adelantoTipo,adelanto_valor:adelantoValor,notas:(notasActuales?notasActuales+' | ':'')+`pdfdomia:${pub.publicUrl}`});      if(saved)setData(d=>({...d,trabajos:d.trabajos.map(x=>x.id===t.id?{...saved,clienteId:saved.cliente_id,colaboradorId:saved.colaborador_id}:x)}));
       toast("✅ PDF generado y guardado en la tarjeta");
     }
     setGenerando(false);
@@ -1654,6 +1783,7 @@ const waColab=(co2&&cl)?buildWA(co2,t,cl):null;
             <button type="button" className="ui-sbtn pri" onClick={()=>setModo("presupuesto")}>Generar presupuesto Domia</button>
           </div>}
         </section>
+        <PresupuestoParcial key={t.id} t={t} cl={cl} setData={setData} toast={toast}/>
       </div>}
 
       {tab==="archivos"&&<div className="ui-page" style={{gap:12}}><UiStyles/>
