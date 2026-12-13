@@ -27,6 +27,7 @@ const centro = (p: Palabra) => (p.x0 + p.x1) / 2;
 const CABECERA_CONCEPTO = /^(concepto|descripci[oó]n|detalle|art[ií]culo|trabajos?|partidas?)\b/i;
 const CABECERA_PRECIO = /^(precio|importe|total|p\.?\s?u\b|p\.?unit)/i;
 const CABECERA_CANTIDAD = /^(cant|uds?\b|unid|und\b|ctd)/i;
+const IMPORTE_ESCRITO = /\d[\d.,]*\s*(€|euros?\b)/gi;
 const OPCIONAL = /^\W*(opcional|opci[oó]n|nota|observaci|mejora|no incluy)/i;
 // Datos del proveedor o del encabezado que nunca deben pasar al presupuesto del cliente
 const AJENO = /(\bnif\b|\bcif\b|\btlf|\btel[eé]f|\bm[oó]vil|@|www\.|\biban\b|\bfecha\b|\bcliente\b|domicilio|poblaci[oó]n|presupuesto\s*n|c\/|\bavda|forma de pago|condiciones)/i;
@@ -123,7 +124,16 @@ export function interpretar(filas: Fila[], ancho: number): Omit<Lectura, "metodo
     if (pendientes.length) avisos.push("Hay partidas sin precio en el documento: complétalo tú.");
     pendientes = [];
   };
-  const texto = (tipo: "seccion" | "nota", descripcion: string) => lineas.push({ tipo, descripcion, cantidad: 0, precio_unitario: 0 });
+  // Las notas y títulos pasan tal cual al PDF del cliente: no pueden llevar los precios del colaborador
+  const sinPreciosAjenos = (t: string) => {
+    const precios = t.match(IMPORTE_ESCRITO);
+    if (!precios) return t;
+    avisos.push(`He quitado de una nota los precios del colaborador (${precios.join(", ")}). Si quieres ofrecerlo, escribe el tuyo.`);
+    const limpio = t.replace(/[\s,;:.(–-]*\b(con un |un )?(incremento|suplemento|sobrecoste|precio|coste|importe)\b[^€]*?\d[\d.,]*\s*(€|euros?\b).*$/i, "")
+      .replace(IMPORTE_ESCRITO, "").replace(/\(\s*\)/g, "").replace(/\s+\b(por|de|sobre)\b\s*(?=[,.)]|$)/gi, "").trim();
+    return limpio ? `${limpio} (consultar precio)` : "Opcional: consultar precio";
+  };
+  const texto = (tipo: "seccion" | "nota", descripcion: string) => lineas.push({ tipo, descripcion: sinPreciosAjenos(descripcion), cantidad: 0, precio_unitario: 0 });
 
   for (const b of bloques) {
     const descripcion = unir(b.textos);

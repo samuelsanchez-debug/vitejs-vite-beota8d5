@@ -149,7 +149,7 @@ async function crearPDF(d: Doc, nombreCliente: string) {
   y += 6;
 
   if (observaciones.length) {
-    y += 10;
+    y += 4;
     if (y > 265) saltar();
     doc.setFontSize(10); doc.setFont("helvetica", "bold"); doc.setTextColor(30, 58, 95);
     doc.text("Observaciones", 18, y);
@@ -169,7 +169,7 @@ async function crearPDF(d: Doc, nombreCliente: string) {
   const hastaCondiciones = Math.max(30, 12 + lineasPago.length * 6);
   // Se separa del total todo lo posible sin mandar la forma de pago a otra página
   const altoPie = hastaCondiciones + lineasCond.length * 4;
-  if (y + 12 + altoPie > 280) saltar(); else y = Math.min(y + 34, 280 - altoPie);
+  if (y + 6 + altoPie > 280) saltar(); else y = Math.min(y + 34, 280 - altoPie);
   if (lineasPago.length) {
     doc.setFontSize(10); doc.setTextColor(60, 60, 60); doc.text("Forma de pago:", 15, y);
     doc.setFontSize(9); doc.setTextColor(100, 100, 100);
